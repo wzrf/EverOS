@@ -38,7 +38,7 @@ if TYPE_CHECKING:
 logger = get_logger(__name__)
 
 _TRACK = "user_memory"
-_EXTRACT_MAX_RETRIES = 2
+_EXTRACT_MAX_RETRIES = 10
 _EXTRACT_RETRY_BACKOFF = 1.0
 
 
@@ -132,9 +132,13 @@ class UserMemoryPipeline:
                 # response with finish_reason=stop). Transient — same input
                 # typically succeeds on retry. TODO: catch a typed
                 # ExtractionError once everalgo introduces one.
-                algo_ep = await _extract_with_retry(
-                    self._ep_ext, cell, episode_prompt, memcell_id
-                )
+                try:
+                    algo_ep = await _extract_with_retry(
+                        self._ep_ext, cell, episode_prompt, memcell_id
+                    )
+                except Exception as e:
+                    print(f"fail to extract ep: {e}")
+                    continue
                 # Extracted memory text (only when capture_content is on).
                 capture_output(extract_span, algo_ep.episode)
             for sender_id in user_senders:

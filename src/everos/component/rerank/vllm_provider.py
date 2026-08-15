@@ -75,7 +75,7 @@ class VllmRerankProvider:
     ) -> None:
         self._model = model
         self._api_key = api_key
-        self._url = f"{base_url.rstrip('/')}/rerank"
+        self._url = f"{base_url.rstrip('/')}/reranks" ## aliyun
         self._timeout = timeout
         self._max_retries = max_retries
         self._batch_size = batch_size

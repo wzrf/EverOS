@@ -102,6 +102,9 @@ Changelog = "https://github.com/EverMind-AI/EverOS/blob/main/CHANGELOG.md"
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
+[tool.uv]
+package = false
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/everos"]
 

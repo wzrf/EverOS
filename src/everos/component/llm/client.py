@@ -49,6 +49,10 @@ class _LoggingLLMClient:
         response_format: type[BaseModel] | None = None,
         **extra: Any,
     ) -> ChatResponse:
+        extra["extra_body"] = {
+            **extra.get("extra_body", {}),
+            "enable_thinking": False,
+        }
         resp = await self._inner.chat(
             messages,
             model=model,

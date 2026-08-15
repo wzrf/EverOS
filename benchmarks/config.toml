@@ -10,18 +10,18 @@ batch_size = 25                             # messages per /add request (everos 
 
 # --- Search ---
 methods = "agentic"                         # comma-separated: keyword, vector, hybrid, agentic
-top_k = 10                                  # episodes to retrieve per question
+top_k = 15                                  # episodes to retrieve per question
 eval_owner = "speaker_a"                    # which speaker's memory partition to query
 
 # --- Answer LLM ---
-answer_model = "gpt-4.1-mini"              # LLM for generating answers from retrieved context
+answer_model = "deepseek-v3.2"              # LLM for generating answers from retrieved context
 answer_temperature = 0.0                    # deterministic answers
-answer_max_tokens = 32768                   # max output tokens per answer call
+answer_max_tokens = 1000                   # max output tokens per answer call
 answer_timeout = 300.0                      # per-request socket timeout (seconds)
 answer_max_retries = 5                      # retry budget (HTTP + empty-response retries)
 
 # --- Judge LLM ---
-judge_model = "gpt-4o-mini"                # LLM judge for correctness evaluation
+judge_model = "deepseek-v3.2"                # LLM judge for correctness evaluation
 judge_temperature = 0.0                     # deterministic judging
 judge_timeout = 300.0                       # per-request socket timeout (seconds)
 judge_max_retries = 5                       # retry budget

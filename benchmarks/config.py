@@ -45,7 +45,7 @@ class BenchmarkConfig(BaseModel):
 
     # --- Search ---
     methods: str = "agentic"
-    top_k: int = 10
+    top_k: int = 15 ##mengyao_debug 对齐simplerag
     eval_owner: Literal["speaker_a", "speaker_b"] = "speaker_a"
 
     # --- Answer LLM ---
@@ -125,7 +125,7 @@ class AnswerResult(BaseModel):
     answer_time_s: float
     answer_attempts: int
     answer_tokens: int = 0
-
+    prompt_tokens: int = 0
 
 class JudgeResult(BaseModel):
     """One QA pair's judge stage output."""
