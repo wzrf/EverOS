@@ -7,7 +7,10 @@ reference so that numbers are directly comparable.
 
 from __future__ import annotations
 
-import tomllib
+try:
+    import tomllib
+except ModuleNotFoundError:
+    import tomli as tomllib
 from pathlib import Path
 from typing import Literal
 
@@ -45,7 +48,7 @@ class BenchmarkConfig(BaseModel):
 
     # --- Search ---
     methods: str = "agentic"
-    top_k: int = 15 ##mengyao_debug 对齐simplerag
+    top_k: int = 10 ##mengyao_debug 对齐simplerag
     eval_owner: Literal["speaker_a", "speaker_b"] = "speaker_a"
 
     # --- Answer LLM ---

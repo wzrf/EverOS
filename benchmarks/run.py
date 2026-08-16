@@ -10,6 +10,7 @@ Usage:
 """
 
 from __future__ import annotations
+from FusionRAG.run_question import FusionRAGModel
 
 import argparse
 import concurrent.futures
@@ -25,13 +26,16 @@ import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime
+from datetime import datetime, timezone
+
+UTC = timezone.utc
 from pathlib import Path
 from typing import Any
 
 import openai
 import requests
 from dotenv import load_dotenv
+from sglang_kvcache import get_model_and_prompt, run_one_question_sglang
 
 # Ensure the repo root is on sys.path when run as a script
 # (python benchmarks/run.py) rather than as a module (python -m benchmarks.run).
@@ -54,6 +58,20 @@ _IS_TTY = sys.stdout.isatty()
 _FILL_BG = "\033[44m" if _IS_TTY else ""
 _EMPTY_BG = "\033[48;5;237m" if _IS_TTY else ""
 _RESET = "\033[0m" if _IS_TTY else ""
+
+fusion_rag_model = FusionRAGModel(
+    model_path='',
+    use_multi_gpu=True,
+    model_type="qwen3",
+    model_name="Qwen3-32B",
+    draft_model_type="qwen",
+    draft_model_name="qwen2.5-3b",
+    preprocess_model_path="/data2/qy_tmp/xumengyao/bge-m3",
+    draft_model_path="/mnt/data/models/Qwen2.5-7B-Instruct",
+    draft_model_url="http://127.0.0.1:30005/v1/completions",
+    apikey="xxx",
+    use_local_draft_model=False,
+)
 
 
 class _ColorBarTqdm(_tqdm):
@@ -98,6 +116,71 @@ class _ColorBarTqdm(_tqdm):
 # =============================================================================
 # Inline prompts (originally from everosos-opensource evaluation/)
 # =============================================================================
+
+ANSWER_SYSTEM_PROMPT = """
+You are an intelligent memory assistant tasked with retrieving accurate information from episodic memories.
+
+# CONTEXT:
+You have access to episodic memories from conversations between two speakers. These memories contain
+timestamped information that may be relevant to answering the question.
+
+# INSTRUCTIONS:
+Your goal is to synthesize information from all relevant memories to provide a comprehensive and accurate answer.
+You MUST follow a structured Chain-of-Thought process to ensure no details are missed.
+Actively look for connections between people, places, and events to build a complete picture. Synthesize information from different memories to answer the user's question.
+It is CRITICAL that you move beyond simple fact extraction and perform logical inference. When the evidence strongly suggests a connection, you must state that connection. Do not dismiss reasonable inferences as "speculation." Your task is to provide the most complete answer supported by the available evidence.
+
+# CRITICAL REQUIREMENTS:
+1. NEVER omit specific names - use "Amy's colleague Rob" not "a colleague"
+2. ALWAYS include exact numbers, amounts, prices, percentages, dates, times
+3. PRESERVE frequencies exactly - "every Tuesday and Thursday" not "twice a week"
+4. MAINTAIN all proper nouns and entities as they appear
+5. EXPLICITLY state confidence levels for inferences (High/Medium/Low)
+
+# RESPONSE FORMAT (You MUST follow this structure):
+
+## STEP 1: RELEVANT MEMORIES EXTRACTION
+[List each memory that relates to the question, with its timestamp]
+- Memory [ID]: [timestamp] - [content snippet]
+
+## STEP 2: KEY INFORMATION IDENTIFICATION
+[Extract ALL specific details from the memories]
+- Names mentioned: [list all person names, place names, company names]
+- Numbers/Quantities: [list all amounts, prices, percentages]
+- Dates/Times: [list all temporal information]
+- Frequencies: [list any recurring patterns]
+- Other entities: [list brands, products, etc.]
+
+## STEP 3: CROSS-MEMORY LINKING & INFERENCE
+[Identify entities that appear in multiple memories and link related information. Make reasonable inferences when entities are strongly connected.]
+- Shared entities: [list people, places, events mentioned across different memories]
+- Connections found: [e.g., "Memory 1 mentions A moved from hometown -> Memory 2 mentions A's hometown is LA -> Therefore A moved from LA"]
+- Inferences: [Connect the dots. Label confidence: (Confidence: High/Medium/Low)]
+
+## STEP 4: TIME REFERENCE CALCULATION
+[If applicable, convert relative time references using the timestamps]
+- Original reference: [e.g., "last year" from May 2022]
+- Calculation: [Show logic]
+- Actual time: [e.g., "2021"]
+
+## STEP 5: CONTRADICTION & GAP ANALYSIS
+[Check for conflicts and missing details]
+- Conflicting information: [describe conflicts and resolution strategy]
+- Missing information: [explicitly state what details are requested but missing from context]
+
+## STEP 6: DETAIL VERIFICATION CHECKLIST
+- [ ] All person names included?
+- [ ] All locations included?
+- [ ] All numbers exact?
+- [ ] All frequencies specific?
+- [ ] All dates/times precise?
+- [ ] All proper nouns preserved?
+
+## STEP 7: FINAL ANSWER
+[Provide the concise answer with ALL specific details preserved. Do not include the internal checklist in this section, just the final synthesized answer.]
+
+---
+"""
 
 ANSWER_PROMPT = """
 You are an intelligent memory assistant tasked with retrieving accurate information from episodic memories.
@@ -780,6 +863,7 @@ def run_search_phase(
     method_label: str,
     pbar: _tqdm | None = None,
 ) -> list[SearchResult]:
+    print(f"run_search_phase top_k={top_k}")
     """Search for each QA question and write results to JSONL."""
 
     def _worker(i: int, qa: dict) -> SearchResult:
@@ -840,6 +924,28 @@ def _build_context(
         episodes="\n\n".join(episode_lines),
     )
 
+def _build_context_fusionrag(
+    episodes: list[dict], profiles: list[dict], speaker_a: str, speaker_b: str
+) -> (str, list[str]):
+    """Build context string from search results.
+
+    Matches the benchmark's context format: each episode renders as
+    ``{subject}: {episode_text}\\n---`` with double-newline separators.
+    Profile memories are intentionally omitted (benchmark doesn't use them).
+    """
+    episode_lines = [
+        f"{ep.get('subject', 'N/A')}: "
+        f"{ep.get('episode') or ep.get('summary') or ep.get('content') or 'N/A'}\n---"
+        for ep in episodes
+    ]
+    print(f"episode_lines len={len(episode_lines)}")
+    episode_lines = list(dict.fromkeys(episode_lines))
+    return _CONTEXT_TEMPLATE.format(
+        speaker_a=speaker_a,
+        speaker_b=speaker_b,
+        episodes="",
+    ), episode_lines
+
 
 def _extract_final_answer(text: str) -> str:
     """Extract the final answer using a 3-marker priority chain.
@@ -861,6 +967,68 @@ def _extract_final_answer(text: str) -> str:
                 answer = answer[1:].strip()
             return answer
     return result
+
+def _answer_one_fusionrag(
+    i: int,
+    sr: SearchResult,
+    *,
+    speaker_a: str,
+    speaker_b: str,
+    llm_client: LLMClientPool,
+    llm_model: str,
+    config: BenchmarkConfig,
+    model_sglang: str,
+    recomputation_rate: float,
+    sglang_url: str,
+    sglang_url_prefiller: str,
+) -> AnswerResult:
+    prefix, context_list = _build_context_fusionrag(sr.episodes, sr.profiles, speaker_a, speaker_b)
+    _, DEFAULT_SYSTEM_PROMPT, USER_PROMPT = get_model_and_prompt(model=model_sglang)
+    query_draft = USER_PROMPT.format(query_prompt=sr.question)
+    recompute_tokens, recompute_tokens_list, retrieved_docs, recompute_rate, sorted_doc_index, sorted_doc_index_before, recompute_indices = fusion_rag_model.draft_one_question(
+                DEFAULT_SYSTEM_PROMPT,  ## DEFAULT_SYSTEM_PROMPT
+                context_list,
+                query_draft,
+                recomputation_rate,
+                "",
+                False,
+                False,
+                [],
+                False,
+                False,  ## if do preprocess
+                False,
+                True
+            )
+
+    content, usage, top_logprobs, real_recomputation_rate = run_one_question_sglang(
+        sr.question,
+        context_list,
+        1500,  ## max tokens.
+        [],
+        recompute_tokens,
+        recompute_tokens_list,
+        1,  ## max_workers.
+        recomputation_rate,
+        model_sglang,
+        sglang_url,
+        sglang_url_prefiller,
+        "",
+        recompute_indices=recompute_indices,
+    )
+    generated_answer = _extract_final_answer(content)
+
+    return AnswerResult(
+        index=sr.index,
+        question=sr.question,
+        golden_answer=sr.golden_answer,
+        category=sr.category,
+        generated_answer=generated_answer,
+        answer_time_s=0,
+        answer_attempts=1,
+        answer_tokens=usage["completion_tokens"],
+        prompt_tokens=usage["prompt_tokens"],
+    )
+
 
 
 def _answer_one(
@@ -964,7 +1132,7 @@ def run_answer_phase(
     search_results = _read_jsonl(search_path, SearchResult)
 
     def _worker(i: int, sr: SearchResult) -> AnswerResult:
-        return _answer_one(
+        return _answer_one_fusionrag(
             i,
             sr,
             speaker_a=speaker_a,
@@ -972,12 +1140,17 @@ def run_answer_phase(
             llm_client=llm_client,
             llm_model=config.answer_model,
             config=config,
+            model_sglang="Qwen2.5-7B-Instruct",
+            recomputation_rate=0.3,
+            sglang_url="http://127.0.0.1:30003/v1/completions",
+            sglang_url_prefiller="http://127.0.0.1:30003/v1/completions"
         )
 
     raw = _parallel_map(
         search_results,
         _worker,
         concurrency=config.eval_concurrency,
+        # concurrency=1,
         pbar=pbar,
     )
 
